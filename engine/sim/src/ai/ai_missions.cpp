@@ -172,11 +172,23 @@ std::vector<std::uint32_t> Engine::boarders(const AiPlayer& p, const City& at) {
     return out;
 }
 
-void Engine::board(AiPlayer& p, Ship& s, const City& at, std::uint32_t max) {
+std::size_t Engine::board(AiPlayer& p, Ship& s, const City& at, std::uint32_t max) {
     SoldierOrder order;
     order.player = p.player;
     order.target = Target::other_ship(s.id);
-    for (const std::uint32_t id : boarders(p, at)) {
+    // Open1602 (issue 1210): the first of the list may stand where no way leads to the ship, and
+    // got the order again and again while others stood beside it.
+    std::vector<std::uint32_t> near = boarders(p, at);
+    if (rivals()) {
+        near.clear();
+        for (const Soldier* u : soldiers_near(p.player, at, 8, SIZE_MAX)) {
+            if (u->target.kind != Target::Kind::Building) {
+                near.push_back(u->id);
+            }
+        }
+        near = reaching(p, s, at.island, near);
+    }
+    for (const std::uint32_t id : near) {
         if (order.soldiers.size() >= max) {
             break;
         }
@@ -198,6 +210,7 @@ void Engine::board(AiPlayer& p, Ship& s, const City& at, std::uint32_t max) {
     if (!order.soldiers.empty()) {
         execute(order);
     }
+    return order.soldiers.size();
 }
 
 bool Engine::move_to_board(AiPlayer& p, Ship& s, ShipNote& n, const City& home) {
@@ -352,14 +365,22 @@ void Engine::missions(AiPlayer& p) {
             case kMissionStage:
             case 5: {
                 // Troops for an attack.
-                const City* home = surprise ? staging_city(p) : home_city(p);
+                const City* home = surprise ? staging_city(p) : rivals() ? port_of(p, *s) : home_city(p);
                 const std::uint32_t aboard = soldiers_aboard(*s);
                 if (home != nullptr && n.counter != 0 && free_holds(*s) != 0) {
+                    // Open1602 (issue 1210): some of the soldiers stay at home (attack_keeps).
+                    const std::uint32_t room =
+                        rivals() && !surprise ? attack_room(p, *s, *home, n.param) : free_holds(*s);
                     if (rivals() && move_to_board(p, *s, n, *home)) {
                         break;
                     }
-                    const std::size_t before = soldiers_near(p.player, *home, 8, 16).size();
-                    board(p, *s, *home, free_holds(*s));
+                    // Those called from their posts to the port (start_attack) are waited for.
+                    const bool gathering = rivals() && !surprise && walking_to_port(p.player, *home) != 0;
+                    std::size_t before = room != 0 ? soldiers_near(p.player, *home, 8, 16).size() : 0;
+                    if (room != 0) {
+                        const std::size_t called = board(p, *s, *home, room);
+                        before = rivals() && !surprise ? called : before;  // the others cannot reach it
+                    }
                     --n.counter;
                     // Open1602: soldiers still on their way aboard are waited for too: off a ship
                     // moved to where they can board it (move_to_board) they leave the Kontor's
@@ -379,7 +400,7 @@ void Engine::missions(AiPlayer& p) {
                         log(p, "ship %u waits for the soldiers walking aboard (%u aboard, %u tries left)", s->id,
                             aboard, unsigned{n.counter});
                     }
-                    if (before != 0 || walking) {
+                    if (before != 0 || walking || gathering) {
                         break;
                     }
                 }
@@ -545,6 +566,7 @@ void Engine::missions(AiPlayer& p) {
                     }
                     const bool raid = surprise && (p.strategy.raid_until_ms != 0 || !conquest_ready(p));
                     const bool open = m_world.diplomacy().relation(p.player, owner).peace != Treaty::Signed;
+                    const std::uint32_t aboard = soldiers_aboard(*s);
                     const bool landed = execute(order).accepted;
                     if (surprise) {
                         if (!landed) {
@@ -563,7 +585,22 @@ void Engine::missions(AiPlayer& p) {
                             p.strategy.war_check_ms = p.strategy.raid_until_ms;
                         }
                     }
-                    forget_attack_tries(p, owner);
+                    // Open1602: not when nobody got off (it sent the same ship there again 12 times): the next
+                    // one would not either, so the city is left be at once.
+                    if (soldiers_aboard(*s) < aboard) {
+                        forget_attack_tries(p, owner);
+                    } else if (rivals()) {
+                        // The city of its last attack on that player (start_attack).
+                        auto& tries = p.strategy.attack_tries;
+                        const auto last = std::find_if(tries.rbegin(), tries.rend(), [&](const auto& e) {
+                            const City* c = param_city(e.first);
+                            return c != nullptr && c->owner == owner;
+                        });
+                        if (last != tries.rend()) {
+                            const std::uint32_t key = last->first;
+                            tries.insert(tries.end(), kAttackTries, {key, std::max<std::uint64_t>(now_ms(), 1)});
+                        }
+                    }
                     if (logging() && rivals()) {
                         log_landing(p, *s, first_id, owner);
                     }

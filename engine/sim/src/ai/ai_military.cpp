@@ -702,7 +702,10 @@ bool Engine::guard_takes(const Soldier& s, const Target& post) const {
 }
 
 void Engine::guard(AiPlayer& p, City& c, std::int32_t x, std::int32_t y, std::uint32_t n, bool castle_island) {
-    // Soldiers beyond the reserve at the Kontor go to the post.
+    // Soldiers beyond the reserve at the Kontor go to the post, but not while an attack boards there.
+    if (rivals() && std::ranges::any_of(p.ships, [](const ShipNote& ship) { return ship.mission == 5; })) {
+        return;
+    }
     std::vector<Soldier*> near = soldiers_near(p.player, c, 8, 16);
     // A home port without a castle otherwise sends the entire boarding party to a guard post.
     const bool boarding =
@@ -795,7 +798,15 @@ void Engine::recruit(AiPlayer& p) {
     // army (army_target) stays whole; it only adds nothing while in debt.
     const std::int32_t upkeep = rivals() ? military_cost(p) : 0;
     const std::int32_t budget = upkeep != 0 ? army_budget(p) : 0;
-    if (rivals() && net_income(p) < 0 && player(p).money < -1000 && !war_economy(p)) {
+    // Open1602 (issue 1210): also with an army beyond its budget and gold gone within the half hour a
+    // soldier's disbanding pays back. Attacks that no longer throw soldiers away left armies that ran
+    // it into debt, and then nearly all of them went at once.
+    const std::int32_t net = rivals() ? net_income(p) : 0;
+    const bool in_debt = player(p).money < -1000;
+    const bool broke =
+        in_debt || (upkeep > budget &&
+                    player(p).money + (std::int64_t{net} + trade_balance(player(p))) * kDisbandPaybackMinutes < 0);
+    if (net < 0 && broke && !war_economy(p)) {
         const auto counts = army_counts(p.player);
         const std::uint32_t units = counts[0] + counts[1] + counts[2] + counts[3];
         const Balance& bal = m_world.balance();
@@ -820,8 +831,8 @@ void Engine::recruit(AiPlayer& p) {
                     cmd.soldier = s.id;
                     cmd.op = SoldierCommand::Op::Disband;
                     execute(cmd);
-                    log(p, "disbands a soldier in debt (%u left, gold %d, upkeep %d of %d)", units - 1, player(p).money,
-                        upkeep, budget);
+                    log(p, "disbands a soldier %s (%u left, gold %d, upkeep %d of %d)",
+                        in_debt ? "in debt" : "before its debt", units - 1, player(p).money, upkeep, budget);
                     break;
                 }
             }
@@ -959,9 +970,14 @@ void Engine::recruit(AiPlayer& p) {
     // Open1602 (feedback 19, K7): with enemy soldiers inside its cities, units as fast as its castles
     // train them while it has gold, beyond the budget; the army target bounds how many.
     const bool emergency = pays && player(p).money > 0 && intruder_strength(p) != 0;
-    const bool can_add = !pays || party || emergency ||
-                         (training == 0 && may_add_unit(weighted_army(p.player) < core, player(p).money, next,
-                                                        civil_income(p), army_budget(p)));
+    // Open1602 (issue 1210): beyond the core nobody whose upkeep the gold does not last an hour for:
+    // it raised soldiers for a war and disbanded them in debt right after.
+    const bool below_core = weighted_army(p.player) < core;
+    const bool lasts = below_core || !heading_for_debt(player(p).money, std::int64_t{net} + trade_balance(player(p)) -
+                                                                            unit_upkeep_estimate(p));
+    const bool can_add = !pays || emergency ||
+                         (lasts && (party || (training == 0 && may_add_unit(below_core, player(p).money, next,
+                                                                            civil_income(p), army_budget(p)))));
     // A tower beside the market (cannons from the city: 2 t in the home city, 1 t elsewhere).
     const bool home = p.home_valid && p.home_island == c->island && p.home_city == c->index;
     const std::uint32_t cannons_needed = home ? 0x41U : 0x20U;

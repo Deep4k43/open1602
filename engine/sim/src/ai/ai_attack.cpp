@@ -72,6 +72,8 @@ void Engine::note_war_party(AiPlayer& p, const City& t, const Convoy& cv) {
     for (const Ship* s : landing_ships(p)) {
         holds += free_holds(*s) + soldiers_aboard(*s);
     }
+    // And the ships it may order for the war (war_ships_wanted).
+    holds += kWarShipHolds * static_cast<std::size_t>(war_ships_most());
     const std::uint32_t key = city_param(t);
     const std::size_t lacking = cv.needs - cv.has;
     if (cv.needs > holds || (st.war_party != 0 && st.war_party_city != key && lacking >= st.war_party)) {
@@ -113,16 +115,16 @@ bool Engine::attack_ok(AiPlayer& p, const City& t, std::size_t& convoy) {
             }
         }
     }
-    const City* home = home_city(p);
-    // Open1602: an improved computer's landing ends with 8 of its soldiers on the island
+    const City* home = attack_port(p);
+    // Open1602: an improved computer's landing ends with landing_most() of its soldiers on the island
     // (plan_landing), so it starts none there: the original's 10 here sent ships that turned home.
-    if (home == nullptr || soldiers_on_island(p.player, t.island) >= (rivals() ? 8U : 10U)) {
+    if (home == nullptr || soldiers_on_island(p.player, t.island) >= (rivals() ? landing_most() : 10U)) {
         return false;
     }
     if (building_count(t) <= 4 || defenceless(t.island, t.index)) {
         return false;
     }
-    if (soldiers_near(p.player, *home, 8, 4).size() < 4) {
+    if ((rivals() ? muster(p, *home) : soldiers_near(p.player, *home, 8, kLeastParty)).size() < kLeastParty) {
         return false;
     }
     if (rivals() && attack_tries(p, t) >= kAttackTries) {
@@ -133,6 +135,7 @@ bool Engine::attack_ok(AiPlayer& p, const City& t, std::size_t& convoy) {
     // landing would be called off.
     if (rivals()) {
         if (const auto beach = landing_beach(p, t)) {
+            std::vector<TowerCover> shelled;  // by the fleet before anybody lands
             if (const auto towers = covering_towers(p, t, *beach); !towers.empty()) {
                 // The fleet shell_towers will have: the warships free then, the troop ship apart
                 // (the first landing ship, as start_attack takes it), or the troop ship itself when
@@ -172,9 +175,12 @@ bool Engine::attack_ok(AiPlayer& p, const City& t, std::size_t& convoy) {
                 const std::pair<std::int32_t, std::int32_t> from{
                     2 * (static_cast<std::int32_t>(island_of(t.island).x) + beach->first) + 1,
                     2 * (static_cast<std::int32_t>(island_of(t.island).y) + beach->second) + 1};
+                if (plan.refusal == nullptr) {
+                    shelled = plan.targets;
+                }
                 const std::vector<TowerCover> rest = plan.refusal != nullptr ? towers : unshelled(towers, plan);
-                const Convoy cv =
-                    !rest.empty() ? plan_convoy(p, t, *home, rest, landing_ships(p), from) : Convoy{1, 0, 0, 0};
+                const Convoy cv = !rest.empty() ? plan_convoy(p, t, *home, rest, landing_ships(p), from, shelled)
+                                                : Convoy{1, 0, 0, 0};
                 const char* why =
                     plan.refusal != nullptr ? plan.refusal : "some out of the ships' reach from the water";
                 const std::size_t needs = cv.needs;
@@ -208,6 +214,40 @@ bool Engine::attack_ok(AiPlayer& p, const City& t, std::size_t& convoy) {
                 }
                 convoy = cv.ships;
             }
+            // Open1602 (issue 1210): as many ships as the soldiers on the island take. One ship at a
+            // time landed its few soldiers beside a garrison that beat each party in turn.
+            const Convoy cv =
+                plan_garrison(p, t, *home, landing_ships(p),
+                              {2 * (static_cast<std::int32_t>(island_of(t.island).x) + beach->first) + 1,
+                               2 * (static_cast<std::int32_t>(island_of(t.island).y) + beach->second) + 1},
+                              shelled);
+            const std::pair<PlayerId, std::uint32_t> key{p.player, city_param(t)};
+            const auto logged = std::ranges::find(m_guards_logged, key);
+            if (cv.ships == 0) {
+                if (cv.needs == SIZE_MAX && cv.has == 0) {
+                    return false;  // no ship free
+                }
+                if (cv.needs <= landing_most()) {
+                    note_war_party(p, t, cv);
+                }
+                if (logged == m_guards_logged.end()) {
+                    m_guards_logged.push_back(key);
+                    if (cv.needs == SIZE_MAX) {
+                        log(p, "skips city %u/%u: no party at home beats its guards (%zu soldiers)", t.island, t.index,
+                            cv.has);
+                    } else {
+                        log(p, "skips city %u/%u: its guards take %zu soldiers, the party has %zu", t.island, t.index,
+                            cv.needs, cv.has);
+                    }
+                }
+                return false;
+            }
+            if (logged != m_guards_logged.end()) {
+                m_guards_logged.erase(logged);
+                log(p, "skips city %u/%u no more: a party big enough for its guards (%zu ships)", t.island, t.index,
+                    cv.ships);
+            }
+            convoy = std::max(convoy, cv.ships);
         }
     }
     return true;
@@ -257,6 +297,45 @@ std::uint32_t Engine::expedition_size(const AiPlayer& p, const City& port, bool 
     return count;
 }
 
+City* Engine::attack_port(AiPlayer& p) {
+    City* home = home_city(p);
+    if (!rivals() || home == nullptr) {
+        return home;
+    }
+    City* best = home;
+    std::size_t most = muster(p, *home).size();
+    for (const City& c : m_world.cities()) {  // ai-view: eigen: own cities
+        if (c.owner != p.player || c.island == best->island || !c.warehouse_x || !c.warehouse_y) {
+            continue;
+        }
+        if (const std::size_t n = muster(p, c).size(); n > most) {
+            best = city(c.island, c.index);
+            most = n;
+        }
+    }
+    return best;
+}
+
+City* Engine::port_of(AiPlayer& p, const Ship& s) {
+    City* best = nullptr;
+    std::int64_t best_d = 0;
+    for (const City& c : m_world.cities()) {  // ai-view: eigen: own cities
+        if (c.owner != p.player || !c.warehouse_x || !c.warehouse_y) {
+            continue;
+        }
+        const WorldIsland& isl = island_of(c.island);
+        const auto off = [](std::int64_t at, std::int64_t from, std::int64_t size) {
+            return std::max({std::int64_t{0}, from - at, at - (from + size - 1)});
+        };
+        const std::int64_t d = std::max(off(s.x, isl.x, isl.map.width()), off(s.y, isl.y, isl.map.height()));
+        if (best == nullptr || d < best_d) {
+            best = city(c.island, c.index);
+            best_d = d;
+        }
+    }
+    return best;
+}
+
 City* Engine::staging_city(AiPlayer& p) {
     // Recruits rally at the castle city's Kontor, even if a different city is now home.
     if (p.castle_island && *p.castle_island != p.home_island && !p.castles.empty()) {
@@ -276,7 +355,7 @@ void Engine::start_attack(AiPlayer& p, const City& t, std::size_t convoy, Ship* 
     if (!staging && m_world.diplomacy().relation(p.player, t.owner).peace == Treaty::Signed) {
         return;
     }
-    City* home = staging ? staging_city(p) : home_city(p);
+    City* home = staging ? staging_city(p) : attack_port(p);
     if (home == nullptr) {
         return;
     }
@@ -362,13 +441,22 @@ void Engine::start_attack(AiPlayer& p, const City& t, std::size_t convoy, Ship* 
         SoldierOrder gather;
         gather.player = p.player;
         gather.target = port_rally(isl, *home);
-        for (const Soldier& s : m_world.soldiers()) {
-            if (gather.soldiers.size() >= std::max<std::size_t>(8, holds)) {
-                break;
+        if (staging) {
+            for (const Soldier& s : m_world.soldiers()) {
+                if (gather.soldiers.size() >= std::max<std::size_t>(8, holds)) {
+                    break;
+                }
+                if (s.owner == p.player && s.island == home->island && !s.away() &&
+                    (s.target.empty() || s.target.kind == Target::Kind::Position)) {
+                    gather.soldiers.push_back(s.id);
+                }
             }
-            if (s.owner == p.player && s.island == home->island && !s.away() &&
-                (s.target.empty() || s.target.kind == Target::Kind::Position)) {
-                gather.soldiers.push_back(s.id);
+        } else {
+            // Open1602 (issue 1210): from their posts too, but for those that stay (attack_keeps).
+            const std::vector<Soldier*> all = muster(p, *home);
+            const std::size_t go = std::min<std::size_t>(all.size() - attack_keeps(all.size()), holds);
+            for (std::size_t k = 0; k < go; ++k) {
+                gather.soldiers.push_back(all[k]->id);
             }
         }
         if (!gather.soldiers.empty()) {

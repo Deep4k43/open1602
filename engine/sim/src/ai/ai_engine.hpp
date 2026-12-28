@@ -322,6 +322,8 @@ public:
     /// (colony_affordable); for tests.
     [[nodiscard]] bool colony_affordable_for(const AiPlayer& p) const { return colony_affordable(p, 0); }
     [[nodiscard]] bool war_colony_affordable_for(const AiPlayer& p) const { return war_colony_affordable(p); }
+    [[nodiscard]] const City* attack_port_for(AiPlayer& p) { return attack_port(p); }
+    [[nodiscard]] std::int32_t war_ships_wanted_for(AiPlayer& p) { return war_ships_wanted(p); }
     [[nodiscard]] bool attack_ok_for(AiPlayer& p, const City& t) {
         std::size_t convoy = 1;
         return attack_ok(p, t, convoy);
@@ -493,6 +495,9 @@ public:
     /// SIZE_MAX if no party is large enough.
     [[nodiscard]] static std::size_t storm_party(std::uint64_t health, std::uint64_t n, std::uint64_t work,
                                                  std::uint64_t threat, std::uint64_t walk) noexcept;
+    /// Of `soldiers` for an attack without towers over the landing, how many stay at home: a third,
+    /// as long as kLeastParty go.
+    [[nodiscard]] static std::size_t attack_keeps(std::size_t soldiers) noexcept;
     /// Whether a party of `party` storms towers that take `needs` (storm_needs) with a quarter to spare.
     [[nodiscard]] static bool raid_strong(std::size_t party, std::size_t needs) noexcept;
     /// Improved computers: whether a pirate ship `distance` tiles off keeps a held ship waiting:
@@ -1124,6 +1129,8 @@ private:
     [[nodiscard]] std::int32_t unit_upkeep_estimate(const AiPlayer& p) const;
     /// Whether a war it wages or fears allows a deficit for a while.
     [[nodiscard]] bool war_economy(const AiPlayer& p) const;
+    /// Improved computers: whether an attack on a known city of `b` could start now (attack_ok).
+    [[nodiscard]] bool war_target_in_reach(AiPlayer& p, PlayerId b);
     /// In debt, or losing gold with little left; a war that gets somewhere allows more (war_economy).
     [[nodiscard]] bool short_of_gold(const AiPlayer& p) const;
     [[nodiscard]] bool incomes_ok(const AiPlayer& p, std::int32_t minimum) const;
@@ -1437,6 +1444,27 @@ private:
     /// the danger off its port, with none beside it (port_safe), turns for safe_port and is held there.
     void ships_midroute(AiPlayer& p);
     void update_fleet_target(AiPlayer& p);
+    /// Improved computers (issue 1210): the ships of four holds a war or the arming for one lacks to
+    /// carry the soldiers that would go at once (attack_keeps, landing_most), at most kWarShips.
+    [[nodiscard]] std::int32_t war_ships_wanted(AiPlayer& p);
+    [[nodiscard]] std::int32_t war_ships_most() const;  ///< kWarShips of this difficulty
+    /// Improved computers (issue 1210): the soldiers an attack may take: those at the home Kontor first, then
+    /// those at guard posts or without an order elsewhere on its island.
+    [[nodiscard]] std::vector<Soldier*> muster(const AiPlayer& p, const City& home);
+    /// The city whose port an attack sails from (issue 1210): of an improved computer's the one with the
+    /// most soldiers on its island (muster), home when as many; its castle may stand on another island.
+    [[nodiscard]] City* attack_port(AiPlayer& p);
+    /// The own city with a Kontor on the island nearest to `s`, the port it takes soldiers on board at.
+    [[nodiscard]] City* port_of(AiPlayer& p, const Ship& s);
+    /// Those of `soldiers` on `island` who can walk to where they board `s`, the nearest first.
+    [[nodiscard]] std::vector<std::uint32_t> reaching(const AiPlayer& p, const Ship& s, std::uint16_t island,
+                                                      std::vector<std::uint32_t> soldiers) const;
+    /// How many of `owner`'s soldiers are still on their way to the port of `home` (port_rally).
+    [[nodiscard]] std::size_t walking_to_port(PlayerId owner, const City& home);
+    /// How many of `home` soldiers at home go when `ships` with some aboard already attack (attack_keeps).
+    [[nodiscard]] std::size_t attack_goes(std::size_t home, const std::vector<Ship*>& ships) const;
+    /// The most soldiers ashore for an attack on `t`: landing_most, as many as it takes against towers.
+    [[nodiscard]] std::size_t attack_most(const AiPlayer& p, const City& t) const;
     /// Improved computers: where a city lies on the map, its Kontor (else its island's middle).
     [[nodiscard]] std::pair<std::int32_t, std::int32_t> city_point(const City& c) const;
     /// The middle of an island, in world tiles.
@@ -1529,7 +1557,7 @@ private:
     void mission_end(AiPlayer& p, Ship& s, ShipNote& n, const char* why = nullptr);
     /// The soldiers board() orders aboard at `at`: those near its Kontor not headed into a building.
     [[nodiscard]] std::vector<std::uint32_t> boarders(const AiPlayer& p, const City& at);
-    void board(AiPlayer& p, Ship& s, const City& at, std::uint32_t max);
+    std::size_t board(AiPlayer& p, Ship& s, const City& at, std::uint32_t max);
     /// Open1602 (BD): sends ship `s` to boarding_water() for the soldiers board() would order at
     /// `home`, if any; whether it did.
     bool move_to_board(AiPlayer& p, Ship& s, ShipNote& n, const City& home);
@@ -1583,8 +1611,18 @@ private:
     /// walk from cell `from` (the beach) through their reach. SIZE_MAX when the party does no harm.
     [[nodiscard]] std::size_t storm_needs(const AiPlayer& p, const City& c, const std::vector<TowerCover>& towers,
                                           const std::vector<std::pair<std::uint32_t, std::uint32_t>>& units,
-                                          std::pair<std::int32_t, std::int32_t> from,
-                                          std::size_t* plain = nullptr) const;
+                                          std::pair<std::int32_t, std::int32_t> from, std::size_t* plain = nullptr,
+                                          const std::vector<TowerCover>& later = {}) const;
+    /// Improved computers (issue 1210): storm_needs for an attack on a city as a whole: after `towers` its
+    /// party goes for the city's others but `shelled`, those the ships wreck before; twice as many as needed.
+    [[nodiscard]] std::size_t attack_needs(const AiPlayer& p, const City& c, const std::vector<TowerCover>& towers,
+                                           const std::vector<std::pair<std::uint32_t, std::uint32_t>>& units,
+                                           std::pair<std::int32_t, std::int32_t> from, std::size_t* plain = nullptr,
+                                           const std::vector<TowerCover>& shelled = {}) const;
+    /// Whether an attack of `p` on city `c` meets `owner` as an enemy.
+    [[nodiscard]] bool fought_at(const AiPlayer& p, const City& c, PlayerId owner) const;
+    /// The hostile towers standing in the city `c`.
+    [[nodiscard]] std::vector<TowerCover> city_towers(const AiPlayer& p, const City& c) const;
     /// Open1602: the half-tile cells (tile centres) of the soldiers' walk from cell `from` to the
     /// nearest tile within `reach8` of `f`; empty when no walk leads there.
     [[nodiscard]] std::vector<std::pair<std::int32_t, std::int32_t>> walk_path(
@@ -1598,7 +1636,8 @@ private:
     /// Open1602: the first of free_warships() (breach).
     Ship* free_warship(AiPlayer& p);
     Ship* best_armed_ship(AiPlayer& p, const Target& ref, std::uint32_t max_same);
-    /// `convoy`: how many ships take the party (1 but where towers no fleet wrecks are stormed).
+    /// `convoy`: how many ships take the party (more than 1 where towers no fleet wrecks are stormed
+    /// or soldiers guard the island).
     /// Open1602 (feedback 17, K2): the attacks `p` started on city `t` within kAttackTriesMs that
     /// landed no soldier since (Strategy::attack_tries), older ones dropped.
     std::size_t attack_tries(AiPlayer& p, const City& t);
@@ -1612,8 +1651,8 @@ private:
     /// Open1602: whether a ware a supply ship's route brings to a city of the computer's runs out
     /// there within kHomeFirstMinutes (supply_urgency), so that the ship stays on it.
     [[nodiscard]] bool supply_run_urgent(const AiPlayer& p, const Ship& s) const;
-    /// Open1602: whether the soldiers aboard `s`, off an island of `owner`, are enough alone to
-    /// storm the towers over their way to a city there (storm_needs).
+    /// Open1602: whether the soldiers aboard `s`, off an island of `owner`, are enough alone, with
+    /// those ashore, against the towers over their way to a city there and its guards (storm_needs).
     [[nodiscard]] bool storms_alone(const AiPlayer& p, const Ship& s, PlayerId owner);
     /// Open1602: the fewest of `ships`, the first first, whose holds take a party from `home` big
     /// enough to storm `towers` of `t` (storm_needs); `ships` 0 when none is, with the last needs
@@ -1629,7 +1668,24 @@ private:
     void note_war_party(AiPlayer& p, const City& t, const Convoy& cv);
     [[nodiscard]] Convoy plan_convoy(const AiPlayer& p, const City& t, const City& home,
                                      const std::vector<TowerCover>& towers, const std::vector<Ship*>& ships,
-                                     std::pair<std::int32_t, std::int32_t> from);
+                                     std::pair<std::int32_t, std::int32_t> from,
+                                     const std::vector<TowerCover>& shelled);
+    /// Open1602 (issue 1210): the fewest of `ships` that take a party from `home` big enough for the
+    /// enemy soldiers on the island of `t` (storm_needs), its soldiers already ashore there counted;
+    /// 1 where nobody guards it.
+    [[nodiscard]] Convoy plan_garrison(AiPlayer& p, const City& t, const City& home, const std::vector<Ship*>& ships,
+                                       std::pair<std::int32_t, std::int32_t> from,
+                                       const std::vector<TowerCover>& shelled);
+    /// Its soldiers standing on `island` as storm_needs takes a party: figure and health.
+    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>> party_ashore(const AiPlayer& p,
+                                                                                    std::uint16_t island) const;
+    /// The most soldiers a computer has ashore for an attack (kLandingMost; the original's: 8).
+    [[nodiscard]] std::uint32_t landing_most() const;
+    /// How many soldiers beside `home`'s Kontor may still board `s` for the attack on `param`.
+    [[nodiscard]] std::uint32_t attack_room(AiPlayer& p, const Ship& s, const City& home, std::uint32_t param);
+    /// The ships of the attack on `t` that have boarded sail to `beach` together once none boards any
+    /// more, or call the attack off when the guards have become too many.
+    void convoy_sails(AiPlayer& p, Ship& s, ShipNote& n, const City& t, std::pair<std::int32_t, std::int32_t> beach);
     void raid_outpost(AiPlayer& p, const City& t);
     void target_scan(AiPlayer& p);
     [[nodiscard]] std::vector<PlayerId> island_enemies(const AiPlayer& a, std::uint16_t island) const;
@@ -1990,6 +2046,8 @@ private:
         m_held_logged;
     /// Player and city attack_ok passes over for towers out of the fleet's reach (only the log).
     mutable std::vector<std::pair<PlayerId, std::uint32_t>> m_skips_logged;
+    /// The same for a city whose guards outnumber the party (only the log).
+    mutable std::vector<std::pair<PlayerId, std::uint32_t>> m_guards_logged;
     /// log_seen_cities' lines written, as viewer, owner, island, place and counts (only the log): a
     /// search asks the same islands again and again, the log says each verdict once.
     mutable std::vector<std::tuple<PlayerId, PlayerId, std::uint16_t, char, std::uint32_t, std::uint32_t>>
