@@ -193,6 +193,8 @@ HostSession::HostSession(std::unique_ptr<annokit::net::Transport> transport, Cli
     m_config.spectators_chat = client.m_lobby.spectators_chat;
     m_config.spectators_speed = client.m_lobby.spectators_speed;
     m_seat = client.m_seat;
+    // This computer has waited for the server already: hold() counts only once it was back.
+    m_hold_ms = m_config.server_lost_ms;
     // The game goes on from this computer's frame. The frames the old host closed beyond it are
     // as good as any: every computer gets them with this game. What the others had beyond them
     // goes with the game they load from here.
@@ -440,6 +442,9 @@ void HostSession::update(std::uint32_t real_ms, const sim::Simulation::BeforeTic
         update_lead(real_ms);
         if (wait_for_start(real_ms)) {
             m_waiting = true;  // the first frame waits until every player has the game
+        } else if (m_hold && !m_reserved.empty() && m_hold_ms < m_config.server_lost_ms) {
+            m_hold_ms += real_ms;
+            m_waiting = true;
         } else {
             run(real_ms, before_tick);
         }
