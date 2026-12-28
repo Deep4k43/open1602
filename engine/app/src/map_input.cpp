@@ -377,6 +377,7 @@ ui::KeyBindings MapInput::default_keys() {
     units(chord(SDLK_F), KeyAction::AttackMove);  // "Feuer"
     units(chord(SDLK_H), KeyAction::Stop);        // "Halt"
     units(chord(SDLK_G), KeyAction::HoldPosition);
+    units(chord(SDLK_U, true), KeyAction::LandSoldiers);  // "unload"
     units(chord(SDLK_P), KeyAction::Patrol);
     units(chord(SDLK_C), KeyAction::Formation);
     units(chord(SDLK_C, false, true), KeyAction::Scatter);
@@ -1342,6 +1343,9 @@ void MapInput::run_action(const ui::KeyBinding& b) {
             break;
         case KeyAction::HoldPosition:
             submit_orders(m_units.hold_orders(world(), local()), false);
+            break;
+        case KeyAction::LandSoldiers:
+            submit_orders(m_units.land_orders(world(), local()), false);
             break;
         case KeyAction::Patrol:
             m_pick = Pick::Patrol;
@@ -2759,7 +2763,7 @@ void MapInput::map_order(double x, double y, bool queue, bool on_object, bool at
         const sim::Target t =
             unit->kind == ui::UnitRef::Kind::Ship ? sim::Target::other_ship(unit->id) : sim::Target::soldier(unit->id);
         const bool foreign = ui::unit_owner(world(), *unit) != local();
-        submit_orders(m_units.target_orders(world(), local(), t, queue, foreign || attack_pick));
+        submit_orders(m_units.target_orders(world(), m_figures, local(), t, queue, foreign || attack_pick));
         return;
     }
     if (!tile) {
@@ -2788,11 +2792,11 @@ void MapInput::map_order(double x, double y, bool queue, bool on_object, bool at
                     world().islands()[kontor->island].map.sub_tile(m_buildings, kontor->local_x, kontor->local_y);
                 const sim::Target t = sim::Target::building(kontor->island, static_cast<std::uint32_t>(b.origin_x),
                                                             static_cast<std::uint32_t>(b.origin_y));
-                submit_orders(m_units.target_orders(world(), local(), t, queue, true));
+                submit_orders(m_units.target_orders(world(), m_figures, local(), t, queue, true));
                 return;
             }
             const sim::Target t = sim::Target::city_of(city->island, city->index);
-            submit_orders(m_units.target_orders(world(), local(), t, queue, false));
+            submit_orders(m_units.target_orders(world(), m_figures, local(), t, queue, false));
             return;
         }
         // Another player's building is attacked, as in the original's military mode;
@@ -2809,7 +2813,7 @@ void MapInput::map_order(double x, double y, bool queue, bool on_object, bool at
             const sim::SubTile b = world().islands()[hit->island].map.sub_tile(m_buildings, hit->local_x, hit->local_y);
             const sim::Target t = sim::Target::building(hit->island, static_cast<std::uint32_t>(b.origin_x),
                                                         static_cast<std::uint32_t>(b.origin_y));
-            submit_orders(m_units.target_orders(world(), local(), t, queue, true));
+            submit_orders(m_units.target_orders(world(), m_figures, local(), t, queue, true));
             return;
         }
     } else if (const auto hit = building_tile_at(x, y, [&](std::uint16_t island, const sim::SubTile& t) {
@@ -2822,7 +2826,7 @@ void MapInput::map_order(double x, double y, bool queue, bool on_object, bool at
         const sim::Target t = sim::Target::building(hit->island, static_cast<std::uint32_t>(b.origin_x),
                                                     static_cast<std::uint32_t>(b.origin_y));
         const bool foreign = target_owner(world(), t) != local() && target_owner(world(), t) != sim::kNoPlayer;
-        submit_orders(m_units.target_orders(world(), local(), t, queue, foreign || fell));
+        submit_orders(m_units.target_orders(world(), m_figures, local(), t, queue, foreign || fell));
         return;
     }
     // With F first: an attack move (fights on the way, ADR 0010).
