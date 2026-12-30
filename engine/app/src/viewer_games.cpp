@@ -23,6 +23,9 @@
 
 #include "endless_setup.hpp"
 #include "local_time.hpp"
+#ifdef __ANDROID__
+#include "android_loading.hpp"
+#endif
 #include "map_viewer.hpp"
 #include "mod_rules.hpp"
 #include "viewer_parts.hpp"
@@ -366,7 +369,14 @@ annokit::core::Status MapViewer::load_game(const std::filesystem::path& path, co
         }
     }
     std::size_t warnings = 0;
-    auto loaded = read_world(path, &warnings, new_start ? std::optional<std::uint64_t>(start_seed()) : std::nullopt);
+    const auto prepare_world = [&] {
+        return read_world(path, &warnings, new_start ? std::optional<std::uint64_t>(start_seed()) : std::nullopt);
+    };
+#ifdef __ANDROID__
+    auto loaded = AndroidLoading(m_window->sdl_renderer()).run(prepare_world);
+#else
+    auto loaded = prepare_world();
+#endif
     if (!loaded) {
         if (hinted_for_load) {
             m_preload_hinted = false;
@@ -479,7 +489,12 @@ annokit::core::Status MapViewer::start_package_scenario(const std::string& id, c
                                          "no other game while a multiplayer game runs");
     }
     std::size_t warning_count = 0;
-    auto loaded = read_world(scenario->file, &warning_count, start_seed());
+    const auto prepare_world = [&] { return read_world(scenario->file, &warning_count, start_seed()); };
+#ifdef __ANDROID__
+    auto loaded = AndroidLoading(m_window->sdl_renderer()).run(prepare_world);
+#else
+    auto loaded = prepare_world();
+#endif
     if (!loaded) {
         return loaded.error();
     }
@@ -873,7 +888,14 @@ annokit::core::Status MapViewer::start_endless(std::uint8_t level, sim::BannerId
     if (!mods) {
         return mods.error();
     }
-    auto world = sim::start_new_game(m_game, *mods ? (*mods)->buildings : m_buildings, *texts, o, &notes);
+    const auto prepare_world = [&] {
+        return sim::start_new_game(m_game, *mods ? (*mods)->buildings : m_buildings, *texts, o, &notes);
+    };
+#ifdef __ANDROID__
+    auto world = AndroidLoading(m_window->sdl_renderer()).run(prepare_world);
+#else
+    auto world = prepare_world();
+#endif
     if (!world) {
         return world.error();
     }

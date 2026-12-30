@@ -58,6 +58,11 @@ public class FolderActivity extends Activity {
         if (!game.isDirectory()) game = getExternalFilesDir(null);
         boolean valid = game != null && GameImport.valid(game);
         play.setVisibility(valid ? View.VISIBLE : View.GONE);
+        TextView hint = findViewById(R.id.hint);
+        if (valid) {
+            hint.setText("Tap to select • Swipe to pan or scroll • Pinch to zoom\n"
+                    + "Hold and release for right-click • Hold and drag to select an area");
+        }
         choose.setText(valid ? "Change folder" : "Choose folder");
         status.setText(message != null ? message : valid ? "Game files ready." :
                 "Select the Anno 1602 folder containing haeuser.cod and gfx, then tap “Use this folder”.");

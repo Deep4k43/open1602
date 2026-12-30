@@ -6,6 +6,6 @@ import org.libsdl.app.SDLActivity;
 public class MainActivity extends SDLActivity {
     @Override
     protected String[] getArguments() {
-        return new String[] {"--game-dir", getIntent().getStringExtra("gameDir")};
+        return new String[] {"--no-intro", "--game-dir", getIntent().getStringExtra("gameDir")};
     }
 }

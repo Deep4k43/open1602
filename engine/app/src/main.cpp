@@ -11,6 +11,7 @@
 // and savegames share one format. --load FILE opens a savegame of Open1602 (.o1602, docs/formats/o1602-save.md) or any
 // file of the original by its path.
 
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_main.h>
 #include <array>
@@ -303,6 +304,11 @@ int run_program(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef __ANDROID__
+    // TouchInput decides whether a contact is a click only after the gesture resolves.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+#endif
     app::setup_diagnostics();
     // What nothing else caught (a length_error, a filesystem_error) ends the program with a
     // message, on Windows in a message box, instead of std::terminate.

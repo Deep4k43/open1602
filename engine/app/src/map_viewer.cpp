@@ -21,6 +21,9 @@
 #include "diagnostics.hpp"
 #include "endless_setup.hpp"
 #include "mod_rules.hpp"
+#ifdef __ANDROID__
+#include "touch_input.hpp"
+#endif
 #include "viewer_parts.hpp"
 
 #include "annokit/core/file.hpp"
@@ -316,7 +319,9 @@ annokit::core::Result<std::unique_ptr<MapViewer>> MapViewer::create(const assets
     });
     viewer->m_input->load_key_settings(data_folder() / "keys.cfg");
     viewer->load_options();
-    viewer->start_updater();
+#ifndef __ANDROID__
+    viewer->start_updater();  // Android installs APK updates through the package manager.
+#endif
     if (options.width > 0) {
         viewer->m_app_settings.display.fullscreen = false;  // --size: a window this time
     }
@@ -501,6 +506,9 @@ int MapViewer::run() {
         start_editor();
     }
     update_title(0.0);
+#ifdef __ANDROID__
+    TouchInput touch;
+#endif
     while (m_running) {
         adopt_preloaded_graphics();
         SDL_Event event;
@@ -556,13 +564,13 @@ int MapViewer::run() {
         if (termination_requested()) {
             m_running = false;  // SIGTERM and the like: ended as by the close button, settings kept
         }
-        while (SDL_PollEvent(&event)) {
-            if (m_gamepad.handle(event, *m_input, m_window->sdl_window())) {
-                continue;  // its clicks and keys come back as events of the mouse and the keys
+        const auto dispatch = [this](const SDL_Event& input) {
+            if (m_gamepad.handle(input, *m_input, m_window->sdl_window())) {
+                return;  // its clicks and keys come back as events of the mouse and the keys
             }
-            switch (m_video->route(event, m_hud.get())) {
+            switch (m_video->route(input, m_hud.get())) {
                 case VideoController::Input::Game:
-                    handle_event(event);
+                    handle_event(input);
                     break;
                 case VideoController::Input::TogglePause:
                     toggle_pause_video();
@@ -573,6 +581,49 @@ int MapViewer::run() {
                 case VideoController::Input::Taken:
                     break;
             }
+        };
+        while (SDL_PollEvent(&event)) {
+#ifdef __ANDROID__
+            if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+                touch.reset();
+            }
+            if (event.type >= SDL_EVENT_FINGER_DOWN && event.type <= SDL_EVENT_FINGER_CANCELED) {
+                int w = 0, h = 0;
+                SDL_GetWindowSize(m_window->sdl_window(), &w, &h);
+                if (w <= 0 || h <= 0) {
+                    touch.reset();
+                    continue;
+                }
+                const auto ui_at = [this](float x, float y) {
+                    SDL_RenderCoordinatesFromWindow(m_window->sdl_renderer(), x, y, &x, &y);
+                    return m_video->full_screen() ||
+                           (m_hud && (m_hud->menu_active() || m_hud->modal() || m_hud->quick_build_open() ||
+                                      m_hud->covers(static_cast<int>(x), static_cast<int>(y))));
+                };
+                const auto pan = [this](float dx, float dy) {
+                    if (!m_video->full_screen() && !m_input->edge_scroll_paused()) {
+                        const float scale = m_window->pixel_density();
+                        m_camera.scroll(static_cast<double>(dx * scale), static_cast<double>(dy * scale));
+                    }
+                };
+                const auto wheel = [this](float x, float y, int steps, bool panel) {
+                    if (m_video->full_screen())
+                        return;
+                    SDL_RenderCoordinatesFromWindow(m_window->sdl_renderer(), x, y, &x, &y);
+                    if (!panel && !m_input->edge_scroll_paused()) {
+                        zoom_by(-static_cast<double>(steps), static_cast<double>(x), static_cast<double>(y));
+                    } else if (panel && m_hud) {
+                        if (m_hud->goods_open())
+                            m_hud->goods_wheel(steps);
+                        else
+                            (void)m_hud->panel_wheel(static_cast<int>(x), static_cast<int>(y), steps);
+                    }
+                };
+                touch.handle(event.tfinger, w, h, dispatch, ui_at, pan, wheel);
+                continue;
+            }
+#endif
+            dispatch(event);
         }
         annokit::platform::advance_fixed_clock();  // a run of N frames: the same step every frame
         const std::uint64_t now = annokit::platform::ticks_ms();
@@ -588,7 +639,9 @@ int MapViewer::run() {
         // A video that starts now plays in the minimap's window only while one is on screen.
         const bool video = m_video->frame(now, m_hud && !m_hud->menu_active());
         update_cursor(video && m_video->full_screen());
+#ifndef __ANDROID__
         follow_mouse_grab(video && m_video->full_screen());
+#endif
         if (video && m_video->full_screen()) {
             // The game stands still while a video fills the screen (as in the original);
             // the time does not reach the simulation afterwards. Not in a multiplayer
@@ -852,9 +905,11 @@ void MapViewer::animate_zoom(std::uint32_t delta_ms) {
 void MapViewer::update(std::uint32_t delta_ms) {
     animate_zoom(delta_ms);
     m_input->scroll_with_keys(delta_ms);
+#ifndef __ANDROID__
     if (m_app_settings.display.edge_scroll) {
         m_input->scroll_at_edges(delta_ms, m_app_settings.display.edge_speed);
     }
+#endif
     if (m_editor) {
         // The editor's world is shown, never run (ADR 0013): no tick, no figures moving, no autosave.
         // The animations of the pictures (water, flags) go on, at 1x. The trade carts stand where

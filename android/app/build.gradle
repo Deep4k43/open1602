@@ -21,6 +21,9 @@ android {
             cmake {
                 arguments '-DO1602_BUILD_GAME=ON', '-DO1602_BUILD_TESTS=OFF',
                           '-DO1602_BUILD_TOOLS=OFF', '-DANDROID_STL=c++_static'
+                // Keep the APK debuggable without running the simulation and sprite decoder at -O0.
+                cFlags '-O2'
+                cppFlags '-O2'
                 targets 'open1602'
             }
         }

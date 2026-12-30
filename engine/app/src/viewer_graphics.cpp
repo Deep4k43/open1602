@@ -14,6 +14,9 @@
 #include <tuple>
 #include <utility>
 
+#ifdef __ANDROID__
+#include "android_loading.hpp"
+#endif
 #include "map_viewer.hpp"
 #include "mod_rules.hpp"
 #include "tile_status.hpp"
@@ -95,7 +98,11 @@ const char* zoom_name(render::Zoom zoom) {
 
 render::GraphicsOptions MapViewer::make_graphics_options(render::Season season, bool fade) const {
     render::GraphicsOptions options;
+#ifdef __ANDROID__
+    options.page_size = 2048U;  // cap a single RGBA texture upload at 16 MiB on mobile
+#else
     options.page_size = m_window->max_texture_size() >= 4096 ? 4096U : 2048U;
+#endif
     options.indexed_pages = m_app_settings.display.indexed_textures && indexed_textures(m_window->sdl_renderer());
     options.derive_missing_sheets = m_options.derive_small_figures;
     options.dither = m_app_settings.display.classic_graphics;
@@ -177,6 +184,11 @@ void MapViewer::start_preloading_for(render::Season season, bool fade, bool hint
             m_incoming[static_cast<std::size_t>(z)].reset();  // another season's, it would replace the right one
             continue;
         }
+#ifdef __ANDROID__
+        // Avoid speculative decoding of unused zoom levels. Refresh any already on the GPU.
+        if (!shown && z != m_camera.view().zoom)
+            continue;
+#endif
         needed.push_back(z);
     }
     if (!needed.empty()) {
@@ -191,7 +203,14 @@ annokit::core::Status MapViewer::ensure_graphics(render::Zoom zoom) {
     // Wanted before the background has it: the frames stand still until it is there, the sound
     // goes on.
     const std::uint64_t start = annokit::platform::real_ticks_ms();
-    auto prepared = m_preloader->take(zoom, [this] {
+#ifdef __ANDROID__
+    AndroidLoading loading(m_window->sdl_renderer());
+    m_preloader->request(std::array{zoom});
+#endif
+    auto prepared = m_preloader->take(zoom, [&] {
+#ifdef __ANDROID__
+        loading.frame();
+#endif
         if (m_sound) {
             m_sound->prefill();
         }
@@ -246,6 +265,11 @@ std::optional<std::pair<render::Season, bool>> MapViewer::peek_save_season(const
 }
 
 void MapViewer::adopt_preloaded_graphics() {
+#ifdef __ANDROID__
+    // Leave the prepared level on the worker queue while menus need the renderer.
+    if (in_menu())
+        return;
+#endif
     // The map picture is drawn with the graphics as they are: a new season's wait until it is done, only levels not
     // there yet are taken over meanwhile.
     const bool may_swap = !m_map_picture;
@@ -385,7 +409,13 @@ annokit::core::Status MapViewer::install_graphics(render::Zoom zoom, render::Pre
         renderer = std::make_unique<render::SdlSpriteRenderer>(m_window->sdl_renderer());
     }
     slot.emplace(ZoomGraphics{std::move(prepared.graphics), std::move(renderer), std::move(prepared.hit_mask)});
+#ifdef __ANDROID__
+    AndroidLoading loading(m_window->sdl_renderer());
+#endif
     for (bool done = false; !done;) {
+#ifdef __ANDROID__
+        loading.frame();
+#endif
         if (auto status = upload_page(*slot, done); !status) {
             slot.reset();
             m_static_graphics[z].reset();
@@ -544,6 +574,10 @@ void MapViewer::drop_other_seasons() {
         std::vector<render::Zoom> missing;
         for (const render::Zoom z : render::preload_order(m_camera.view().zoom)) {
             if (!m_graphics[static_cast<std::size_t>(z)]) {
+#ifdef __ANDROID__
+                if (z != m_camera.view().zoom)
+                    continue;
+#endif
                 missing.push_back(z);
             }
         }
