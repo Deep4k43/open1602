@@ -28,7 +28,8 @@ public:
     void reset() { mode = Mode::Idle; }
 
     template <class Send, class OverUi, class Pan, class Wheel>
-    void handle(const SDL_TouchFingerEvent& f, int width, int height, Send send, OverUi over_ui, Pan pan, Wheel wheel) {
+    void handle(const SDL_TouchFingerEvent& f, int width, int height, Send send, OverUi over_ui, Pan pan, Wheel wheel,
+                bool* aim = nullptr) {
         const Point p{f.x * static_cast<float>(width), f.y * static_cast<float>(height)};
         auto motion = [&](Point pos) {
             SDL_Event e{};
@@ -109,6 +110,11 @@ public:
         }
         if (mode == Mode::Pending && up) {
             motion(origin);
+            if (aim && !panel && !held) {
+                *aim = true;
+                reset();
+                return;
+            }
             const Uint8 key = held ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
             button(origin, key, true);
             button(origin, key, false);

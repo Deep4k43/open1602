@@ -7,6 +7,7 @@ struct Gesture {
     o1602::app::TouchInput touch;
     std::vector<SDL_Event> events;
     bool panel = false;
+    bool* aim = nullptr;
     float dx = 0, dy = 0;
     int rows = 0, zoom = 0;
     void finger(SDL_EventType type, int x, int y, Uint64 ms = 1, SDL_FingerID id = 0) {
@@ -22,7 +23,7 @@ struct Gesture {
                 dx += xrel;
                 dy += yrel;
             },
-            [&](float, float, int steps, bool ui) { (ui ? rows : zoom) += steps; });
+            [&](float, float, int steps, bool ui) { (ui ? rows : zoom) += steps; }, aim);
     }
 };
 }  // namespace
@@ -103,4 +104,39 @@ TEST_CASE("touch: menu pinch never zooms the map and focus loss abandons a tap")
     CHECK(g.events.empty());
     CHECK(g.zoom == 0);
     CHECK(g.rows == 0);
+}
+
+TEST_CASE("touch: aiming only moves the preview and panel taps still click") {
+    Gesture g;
+    bool aimed = false;
+    g.aim = &aimed;
+    g.finger(SDL_EVENT_FINGER_DOWN, 210, 220);
+    g.finger(SDL_EVENT_FINGER_UP, 210, 220, 100);
+    REQUIRE(g.events.size() == 1);
+    CHECK(g.events[0].type == SDL_EVENT_MOUSE_MOTION);
+    CHECK(aimed);
+    g.finger(SDL_EVENT_FINGER_DOWN, 300, 250, 120);
+    g.finger(SDL_EVENT_FINGER_UP, 300, 250, 190);
+    REQUIRE(g.events.size() == 2);
+    CHECK(g.events.back().motion.x == 300);
+    g.panel = true;
+    g.finger(SDL_EVENT_FINGER_DOWN, 940, 200, 300);
+    g.finger(SDL_EVENT_FINGER_UP, 940, 200, 410);
+    REQUIRE(g.events.size() == 5);
+    CHECK(g.events.back().type == SDL_EVENT_MOUSE_BUTTON_UP);
+}
+
+TEST_CASE("touch: road drag retains the normal press and release while aiming") {
+    Gesture g;
+    bool aimed = false;
+    g.aim = &aimed;
+    g.finger(SDL_EVENT_FINGER_DOWN, 180, 250);
+    g.finger(SDL_EVENT_FINGER_MOTION, 290, 250, 600);
+    g.finger(SDL_EVENT_FINGER_UP, 350, 250, 700);
+    REQUIRE(g.events.size() == 5);
+    CHECK(g.events[1].type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+    CHECK(g.events[1].button.x == 180);
+    CHECK(g.events.back().type == SDL_EVENT_MOUSE_BUTTON_UP);
+    CHECK(g.events.back().button.x == 350);
+    CHECK(!aimed);
 }

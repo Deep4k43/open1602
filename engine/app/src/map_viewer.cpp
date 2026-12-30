@@ -22,6 +22,8 @@
 #include "endless_setup.hpp"
 #include "mod_rules.hpp"
 #ifdef __ANDROID__
+#include <SDL3/SDL_system.h>
+
 #include "touch_input.hpp"
 #endif
 #include "viewer_parts.hpp"
@@ -508,6 +510,7 @@ int MapViewer::run() {
     update_title(0.0);
 #ifdef __ANDROID__
     TouchInput touch;
+    int toolbar = -1;
 #endif
     while (m_running) {
         adopt_preloaded_graphics();
@@ -584,7 +587,10 @@ int MapViewer::run() {
         };
         while (SDL_PollEvent(&event)) {
 #ifdef __ANDROID__
+            if (android_action(event))
+                continue;
             if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+                m_touch_aim = false;
                 touch.reset();
             }
             if (event.type >= SDL_EVENT_FINGER_DOWN && event.type <= SDL_EVENT_FINGER_CANCELED) {
@@ -619,7 +625,8 @@ int MapViewer::run() {
                             (void)m_hud->panel_wheel(static_cast<int>(x), static_cast<int>(y), steps);
                     }
                 };
-                touch.handle(event.tfinger, w, h, dispatch, ui_at, pan, wheel);
+                const bool aiming = android_toolbar() == 2 && !m_hud->build_popup_open();
+                touch.handle(event.tfinger, w, h, dispatch, ui_at, pan, wheel, aiming ? &m_touch_aim : nullptr);
                 continue;
             }
 #endif
@@ -718,6 +725,14 @@ int MapViewer::run() {
                 render();
             }
         }
+#ifdef __ANDROID__
+        const int next_toolbar = android_toolbar();
+        if (next_toolbar != toolbar) {
+            m_touch_aim = false;
+            if (SDL_SendAndroidMessage(0x8001, next_toolbar))
+                toolbar = next_toolbar;
+        }
+#endif
         m_sound->frame(m_state->world.time_ms(), delta);
 
         ++frames;

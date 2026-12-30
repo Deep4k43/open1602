@@ -441,6 +441,9 @@ void MapViewer::render() {
         PreviewGuard preview{m_state->world};
         std::vector<Saved>& saved = preview.cells;
         m_tool_status.clear();
+#ifdef __ANDROID__
+        m_touch_refused = false;
+#endif
         m_tool_short_of_wood = false;
         m_pending_bill.reset();
         m_pending_city.reset();
@@ -486,6 +489,9 @@ void MapViewer::render() {
                         return blueprint ? sim::plan_blueprints(m_state->world, m_buildings, *order)
                                          : sim::plan_build(m_state->world, m_buildings, *order);
                     }();
+#ifdef __ANDROID__
+                    m_touch_refused = !plan.items.empty() && plan.placed == 0;
+#endif
                     m_pending_bill = plan.shown;
                     if (plan.city != sim::MapCell::kNoCity) {
                         m_pending_city.emplace(order->island, plan.city);

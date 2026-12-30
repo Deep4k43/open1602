@@ -2,7 +2,7 @@
 # The game executable: open1602 (open1602.exe on Windows, Open1602.app on macOS).
 
 if(ANDROID)
-    add_library(open1602 SHARED)
+    add_library(open1602 SHARED src/android_controls.cpp)
     set_target_properties(open1602 PROPERTIES OUTPUT_NAME main)
     target_link_libraries(open1602 PRIVATE ZLIB::ZLIB)
 else()

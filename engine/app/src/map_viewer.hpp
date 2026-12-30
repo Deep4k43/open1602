@@ -213,6 +213,12 @@ private:
 
     /// The window's events; the rest goes to the input.
     void handle_event(const SDL_Event& event);
+#ifdef __ANDROID__
+    int android_toolbar() const;
+    bool android_action(const SDL_Event& event);
+    bool m_touch_aim = false;
+    bool m_touch_refused = false;
+#endif
     void update(std::uint32_t delta_ms);
     void render();
     /// The window is minimised or has no size: drawing would be wasted, or divide by nothing.
