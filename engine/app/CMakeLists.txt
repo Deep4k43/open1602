@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The game executable: open1602 (open1602.exe on Windows, Open1602.app on macOS).
 
-add_executable(open1602
+if(ANDROID)
+    add_library(open1602 SHARED)
+    set_target_properties(open1602 PROPERTIES OUTPUT_NAME main)
+    target_link_libraries(open1602 PRIVATE ZLIB::ZLIB)
+else()
+    add_executable(open1602)
+endif()
+
+target_sources(open1602 PRIVATE
     src/main.cpp
     src/diagnostics.cpp
     src/editor_files.cpp
@@ -40,6 +48,10 @@ add_executable(open1602
 target_link_libraries(open1602 PRIVATE o1602::sim o1602::render_sdl annokit::platform o1602::audio o1602::ui annokit::video o1602::net o1602::menus o1602::script o1602::editor annokit::update)
 o1602_set_warnings(open1602)
 target_compile_definitions(open1602 PRIVATE O1602_VERSION="${PROJECT_VERSION}")  # the log's first line, updates
+if(ANDROID)
+    # Gradle controls the library output directory and packages the APK.
+    return()
+endif()
 o1602_set_output_dir(open1602)
 
 if(WIN32)

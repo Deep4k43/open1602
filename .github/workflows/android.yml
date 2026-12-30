@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check Android project
+        run: |
+          if [[ ! -d android ]]; then
+            echo "::error::Missing android/ directory. Add the Android Gradle project and its Gradle wrapper before building an APK."
+            exit 1
+          fi
+          if [[ ! -f android/gradlew ]]; then
+            echo "::error::Missing android/gradlew. Commit the Gradle wrapper in android/."
+            exit 1
+          fi
+          if [[ ! -f android/app/build.gradle && ! -f android/app/build.gradle.kts ]]; then
+            echo "::error::Missing Android app module. Add android/app/build.gradle or android/app/build.gradle.kts."
+            exit 1
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android build tools
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" "cmake;3.31.6"
+          "$ANDROID_HOME/cmake/3.31.6/bin/cmake" --version
+
+      - name: Install SDL3 Android archive
+        working-directory: android/app
+        run: |
+          curl -fL --retry 3 -o sdl.zip https://github.com/libsdl-org/SDL/releases/download/release-3.2.24/SDL3-devel-3.2.24-android.zip
+          echo "7e94d3e162fc97b098643fcdf2e70744c835836a1c65ccdccddf0efe5129a27e  sdl.zip" | sha256sum -c -
+          unzip sdl.zip SDL3-3.2.24.aar -d libs
+
+      - name: Build arm64-v8a Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Verify and name APK
+        run: |
+          apk=open1602-android-debug.apk
+          mv android/app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          unzip -Z1 "$apk" | grep '^lib/' > native-libs.txt
+          grep -Fx 'lib/arm64-v8a/libSDL3.so' native-libs.txt
+          grep -Fx 'lib/arm64-v8a/libmain.so' native-libs.txt
+          if grep -v '^lib/arm64-v8a/' native-libs.txt; then
+            echo "::error::Unexpected ABI in APK"
+            exit 1
+          fi
+          unzip -p "$apk" lib/arm64-v8a/libmain.so > libmain.so
+          readelf --dyn-syms --wide libmain.so | awk '$5 == "GLOBAL" && $6 == "DEFAULT" && $7 != "UND" && $8 == "SDL_main" { found=1 } END { exit !found }'
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: open1602-android-debug
+          path: open1602-android-debug.apk
+          if-no-files-found: error
