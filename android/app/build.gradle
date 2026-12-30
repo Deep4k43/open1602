@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId 'org.open1602'
-        minSdk 26
+        minSdk 28 // annokit uses posix_spawn in its update module
         targetSdk 35
         versionCode 1
         versionName '0.9.8'
