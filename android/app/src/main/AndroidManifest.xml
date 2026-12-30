@@ -9,9 +9,14 @@
         <activity
             android:name=".MainActivity"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleInstance"
+            android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            />
+        <activity
+            android:name=".FolderActivity"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
